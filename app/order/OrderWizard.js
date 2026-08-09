@@ -25,18 +25,15 @@ export default function OrderWizard({ categories, items, tables = [], settings }
   }, [qp, router]);
 
   const [cat, setCat] = useState(null);
+  const [search, setSearch] = useState("");
   const [cart, setCart] = useState({}); // id -> qty
-  const [notes, setNotes] = useState({}); // id -> special-instructions note
-  const [sides, setSides] = useState({}); // id -> array of chosen side option names
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pinOpen, setPinOpen] = useState(false); // PIN prompt shown at place-order time
-  const [pin, setPin] = useState("");
 
   const itemById = useMemo(() => Object.fromEntries(items.map(i => [i.MenuItemId, i])), [items]);
   const cartLines = Object.entries(cart).filter(([, q]) => q > 0).map(([id, q]) => {
     const it = itemById[id];
-    return { ...it, qty: q, total: it.Price * q, note: notes[id] || "", sides: sides[id] || [] };
+    return { ...it, qty: q, total: it.Price * q };
   });
   const subtotal = cartLines.reduce((s, l) => s + l.total, 0);
   const tax = subtotal * taxP / 100;
@@ -59,24 +56,16 @@ export default function OrderWizard({ categories, items, tables = [], settings }
     setStep(s => s + 1);
   };
 
-  // Placing an order requires the table PIN every time (a stranger who
-  // glimpsed the phone number still can't order without the secret). We ask
-  // for it here, at submit — never in the URL, so it stays out of history.
   const submit = async () => {
-    if (!/^\d{4}$/.test(pin.trim())) { setPinOpen(true); setErr(""); return; }
     setBusy(true); setErr("");
     try {
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...info, pin: pin.trim(), items: cartLines.map(l => ({ menuItemId: l.MenuItemId, quantity: l.qty, note: l.note, sides: l.sides })) }),
+        body: JSON.stringify({ ...info, items: cartLines.map(l => ({ menuItemId: l.MenuItemId, quantity: l.qty })) }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        // Wrong/locked PIN → reopen the prompt so they can retry.
-        if (res.status === 403 || res.status === 429 || res.status === 400) { setPin(""); setPinOpen(true); }
-        throw new Error(data.error || "Something went wrong. Please try again.");
-      }
+      if (!res.ok) throw new Error(data.error || "Something went wrong. Please try again.");
       router.push(`/order/confirm/${data.orderNumber}`);
     } catch (e) { setErr(e.message); setBusy(false); }
   };
@@ -117,35 +106,65 @@ export default function OrderWizard({ categories, items, tables = [], settings }
         </>
       )}
 
-      {step === 3 && (
-        <>
-          <div className="field" style={{ maxWidth: 360 }}>
-            <label htmlFor="cat-select-3">Category</label>
-            <select id="cat-select-3" value={cat || ""} onChange={e => setCat(+e.target.value)}>
-              {categories.map(c => <option key={c.CategoryId} value={c.CategoryId}>{c.Name}</option>)}
-            </select>
-          </div>
-          <div className="menu-grid">
-            {items.filter(i => i.CategoryId === cat && i.IsAvailable).map(i => (
-              <div className="menu-line" key={i.MenuItemId}>
-                <span className="nm">{i.Name}{i.Description && <span className="desc">{i.Description}</span>}</span>
-                <span className="dots" />
-                <span className="pr">{fmt(i.Price)}</span>
-                <span className="qty-ctl">
-                  <button aria-label={`Remove one ${i.Name}`} onClick={() => setQty(i.MenuItemId, -1)}>−</button>
-                  <span>{cart[i.MenuItemId] || 0}</span>
-                  <button aria-label={`Add one ${i.Name}`} onClick={() => setQty(i.MenuItemId, 1)}>+</button>
-                </span>
+      {step === 3 && (() => {
+        const term = search.trim().toLowerCase();
+        // Searching looks across every category, not just the selected one —
+        // the point is to find a dish fast without having to know its category.
+        const searching = term.length > 0;
+        const shown = items.filter(i =>
+          i.IsAvailable && (searching
+            ? i.Name.toLowerCase().includes(term) || (i.Description || "").toLowerCase().includes(term)
+            : i.CategoryId === cat)
+        );
+
+        return (
+          <>
+            <input
+              className="search-box"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search the menu…"
+              aria-label="Search menu items"
+            />
+
+            {!searching && (
+              <div className="field" style={{ maxWidth: 360 }}>
+                <label htmlFor="cat-select-3">Category</label>
+                <select id="cat-select-3" value={cat || ""} onChange={e => setCat(+e.target.value)}>
+                  {categories.map(c => <option key={c.CategoryId} value={c.CategoryId}>{c.Name}</option>)}
+                </select>
               </div>
-            ))}
-          </div>
-          <p style={{ margin: "1.2rem 0", fontWeight: 600 }}>Running subtotal: {fmt(subtotal)} {settings.currency}</p>
-          <div className="cta-row" style={{ display: "flex", gap: "1rem" }}>
-            <button className="btn ghost" onClick={() => setStep(2)}>Back to Categories</button>
-            <button className="btn" onClick={() => setStep(4)}>View Cart ({cartLines.reduce((s, l) => s + l.qty, 0)})</button>
-          </div>
-        </>
-      )}
+            )}
+
+            {searching && (
+              <p style={{ fontSize: ".85rem", color: "var(--muted)", marginBottom: "1rem" }}>
+                {shown.length === 0 ? "No items match — try a different word." : `${shown.length} item${shown.length === 1 ? "" : "s"} found across all categories.`}
+              </p>
+            )}
+
+            <div className="menu-grid">
+              {shown.map(i => (
+                <div className="menu-line" key={i.MenuItemId}>
+                  <span className="nm">{i.Name}{i.Description && <span className="desc">{i.Description}</span>}</span>
+                  <span className="dots" />
+                  <span className="pr">{fmt(i.Price)}</span>
+                  <span className="qty-ctl">
+                    <button aria-label={`Remove one ${i.Name}`} onClick={() => setQty(i.MenuItemId, -1)}>−</button>
+                    <span>{cart[i.MenuItemId] || 0}</span>
+                    <button aria-label={`Add one ${i.Name}`} onClick={() => setQty(i.MenuItemId, 1)}>+</button>
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <p style={{ margin: "1.2rem 0", fontWeight: 600 }}>Running subtotal: {fmt(subtotal)} {settings.currency}</p>
+            <div className="cta-row" style={{ display: "flex", gap: "1rem" }}>
+              <button className="btn ghost" onClick={() => setStep(2)}>Back to Categories</button>
+              <button className="btn" onClick={() => setStep(4)}>View Cart ({cartLines.reduce((s, l) => s + l.qty, 0)})</button>
+            </div>
+          </>
+        );
+      })()}
 
       {step === 4 && (
         <div className="card">
@@ -154,75 +173,23 @@ export default function OrderWizard({ categories, items, tables = [], settings }
             <>
               <div className="cart-list">
                 {cartLines.map(l => (
-                  <div className="cart-line-wrap" key={l.MenuItemId}>
-                    <div className="cart-line">
-                      <div className="cart-info">
-                        <span className="cart-name">{l.Name}</span>
-                        <span className="cart-unit">{fmt(l.Price)} each</span>
-                      </div>
-                      <span className="qty-ctl">
-                        <button onClick={() => setQty(l.MenuItemId, -1)} aria-label={`Decrease ${l.Name}`}>−</button>
-                        <span className="qty-val">{l.qty}</span>
-                        <button onClick={() => setQty(l.MenuItemId, 1)} aria-label={`Increase ${l.Name}`}>+</button>
-                      </span>
-                      <span className="cart-total">{fmt(l.total)}</span>
-                      <button className="cart-remove" onClick={() => setCart(c => ({ ...c, [l.MenuItemId]: 0 }))}
-                        aria-label={`Remove ${l.Name}`} title="Remove">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                          <path d="M18 6 6 18M6 6l12 12" />
-                        </svg>
-                      </button>
+                  <div className="cart-line" key={l.MenuItemId}>
+                    <div className="cart-info">
+                      <span className="cart-name">{l.Name}</span>
+                      <span className="cart-unit">{fmt(l.Price)} each</span>
                     </div>
-                    {l.SideOptions && l.SideOptions.trim() && (() => {
-                      const opts = l.SideOptions.split("\n").map(s => s.trim()).filter(Boolean);
-                      const chosenList = sides[l.MenuItemId] || [];
-                      const limit = l.SideLimit || 0; // 0 = unlimited
-                      const atLimit = limit > 0 && chosenList.length >= limit;
-                      return (
-                        <div className="cart-extra">
-                          <span className="cart-extra-lbl">
-                            🍽️ Add sides <small>{limit > 0 ? `(choose up to ${limit}, free)` : "(free)"}</small>
-                          </span>
-                          <div className="cart-sides">
-                            {opts.map(opt => {
-                              const chosen = chosenList.includes(opt);
-                              const disabled = !chosen && atLimit;
-                              return (
-                                <label key={opt} className={`side-chip${chosen ? " on" : ""}${disabled ? " disabled" : ""}`}>
-                                  <input
-                                    type="checkbox"
-                                    checked={chosen}
-                                    disabled={disabled}
-                                    onChange={e => setSides(prev => {
-                                      const cur = prev[l.MenuItemId] || [];
-                                      if (e.target.checked) {
-                                        if (limit > 0 && cur.length >= limit) return prev; // guard
-                                        return { ...prev, [l.MenuItemId]: [...cur, opt] };
-                                      }
-                                      return { ...prev, [l.MenuItemId]: cur.filter(x => x !== opt) };
-                                    })}
-                                  />
-                                  {opt}
-                                </label>
-                              );
-                            })}
-                          </div>
-                          {limit > 0 && (
-                            <span className="cart-sides-count">{chosenList.length} / {limit} selected</span>
-                          )}
-                        </div>
-                      );
-                    })()}
-                    <div className="cart-extra">
-                      <span className="cart-extra-lbl">📝 Note <small>(special instructions)</small></span>
-                      <input
-                        className="cart-note-input"
-                        value={notes[l.MenuItemId] || ""}
-                        onChange={e => setNotes(n => ({ ...n, [l.MenuItemId]: e.target.value.slice(0, 300) }))}
-                        placeholder="e.g. no onions, extra spicy, well done…"
-                        aria-label={`Special instructions for ${l.Name}`}
-                      />
-                    </div>
+                    <span className="qty-ctl">
+                      <button onClick={() => setQty(l.MenuItemId, -1)} aria-label={`Decrease ${l.Name}`}>−</button>
+                      <span className="qty-val">{l.qty}</span>
+                      <button onClick={() => setQty(l.MenuItemId, 1)} aria-label={`Increase ${l.Name}`}>+</button>
+                    </span>
+                    <span className="cart-total">{fmt(l.total)}</span>
+                    <button className="cart-remove" onClick={() => setCart(c => ({ ...c, [l.MenuItemId]: 0 }))}
+                      aria-label={`Remove ${l.Name}`} title="Remove">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                    </button>
                   </div>
                 ))}
               </div>
@@ -263,10 +230,7 @@ export default function OrderWizard({ categories, items, tables = [], settings }
             <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">Unit Price</th><th className="num">Total</th></tr></thead>
             <tbody>{cartLines.map(l => (
               <tr key={l.MenuItemId}>
-                <td>{l.Name}
-                  {l.sides && l.sides.length > 0 ? <span className="inv-line-note">+ {l.sides.join(", ")}</span> : null}
-                  {l.note ? <span className="inv-line-note">Note: {l.note}</span> : null}
-                </td>
+                <td>{l.Name}</td>
                 <td className="num">{l.qty}</td>
                 <td className="num">{fmt(l.Price)}</td>
                 <td className="num">{fmt(l.total)}</td>
@@ -286,31 +250,6 @@ export default function OrderWizard({ categories, items, tables = [], settings }
           <div className="cta-row" style={{ marginTop: "1.4rem" }}>
             <button className="btn ghost" onClick={() => setStep(4)}>Back to Cart</button>
             <button className="btn" onClick={submit} disabled={busy}>{busy ? "Submitting…" : "Submit Order"}</button>
-          </div>
-        </div>
-      )}
-
-      {pinOpen && (
-        <div className="pin-overlay" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title" onClick={() => !busy && setPinOpen(false)}>
-          <div className="pin-modal" onClick={e => e.stopPropagation()}>
-            <h3 id="pin-modal-title">Enter your table PIN</h3>
-            <p className="pin-modal-sub">The 4-digit PIN shown when your table was registered. Ask whoever registered it if you don't have it.</p>
-            <input
-              className="pin-modal-input"
-              type="tel" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus
-              value={pin}
-              onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-              onKeyDown={e => { if (e.key === "Enter" && pin.length === 4) { setPinOpen(false); submit(); } }}
-              placeholder="••••"
-              aria-label="Table PIN"
-            />
-            {err && <p className="err" role="alert" style={{ marginTop: ".6rem" }}>{err}</p>}
-            <div className="cta-row" style={{ marginTop: "1rem" }}>
-              <button className="btn ghost" onClick={() => { setPinOpen(false); setErr(""); }} disabled={busy}>Cancel</button>
-              <button className="btn" onClick={() => { setPinOpen(false); submit(); }} disabled={busy || pin.length !== 4}>
-                {busy ? "Placing…" : "Place Order"}
-              </button>
-            </div>
           </div>
         </div>
       )}
