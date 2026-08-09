@@ -94,7 +94,15 @@ export default function OrderWizard({ categories, items, tables = [], settings }
 
       {step === 2 && (
         <>
-          <p style={{ marginBottom: "1rem" }}>Pick a category to start adding items — you can switch anytime.</p>
+          <p style={{ marginBottom: "1rem" }}>Pick a category, or search for a dish — you can switch anytime.</p>
+          <input
+            className="search-box"
+            value={search}
+            onChange={e => { setSearch(e.target.value); if (e.target.value.trim()) setStep(3); }}
+            placeholder="Search the menu…"
+            aria-label="Search menu items"
+            style={{ marginBottom: "1.2rem" }}
+          />
           <div className="field" style={{ maxWidth: 360 }}>
             <label htmlFor="cat-select">Category</label>
             <select id="cat-select" value={cat || ""} onChange={e => { setCat(+e.target.value); setStep(3); }}>

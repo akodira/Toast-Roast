@@ -19,7 +19,7 @@ export default function OrderStatusLive({ initialOrder }) {
     return () => clearInterval(t);
   }, [initialOrder.OrderNumber]);
 
-  const orderMoreHref = `/order?table=${encodeURIComponent(o.TableNumber)}&name=${encodeURIComponent(o.CustomerName)}&phone=${encodeURIComponent(o.Telephone)}`;
+  const orderMoreHref = `/order?table=${encodeURIComponent(o.TableNumber)}&name=${encodeURIComponent(o.CustomerName)}&phone=${encodeURIComponent(o.Telephone)}${o.BranchId ? `&branch=${o.BranchId}` : ""}`;
   const myTableHref = `/portal?resume=1&name=${encodeURIComponent(o.CustomerName)}&phone=${encodeURIComponent(o.Telephone)}`;
 
   return (
