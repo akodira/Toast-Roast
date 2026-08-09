@@ -1341,13 +1341,29 @@ body { overflow-x: clip; max-width: 100%; }
 .branch-change { background: none; border: none; color: var(--copper-dk, #B0743C); font: inherit; font-size: .82rem; cursor: pointer; text-decoration: underline; }
 
 /* ===== Public header branch switcher ===== */
-.hdr-right { display: flex; align-items: center; gap: .8rem; }
-.hdr-branch { display: inline-flex; align-items: center; gap: .35rem; }
-.hdr-branch-label { font-size: .72rem; letter-spacing: .5px; text-transform: uppercase; opacity: .7; }
-.hdr-branch select { padding: .35rem .5rem; border-radius: 8px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; font: inherit; font-size: .82rem; cursor: pointer; }
+.hdr-right { grid-area: cta; display: flex; align-items: center; gap: .7rem; }
+.hdr-branch {
+  display: inline-flex; align-items: center; gap: .4rem;
+  padding: .4rem .7rem; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08);
+  color: rgba(255,255,255,.9);
+}
+.hdr-branch-icon { flex-shrink: 0; opacity: .8; }
+.hdr-branch select {
+  border: none; background: transparent; color: inherit; font: inherit; font-size: .8rem;
+  cursor: pointer; max-width: 120px; text-overflow: ellipsis; padding: 0;
+}
 .hdr-branch select option { color: #17120F; background: #fff; }
-.site-header:not(.on-hero) .hdr-branch select { border-color: var(--line); background: #fff; color: #17120F; }
-.site-header:not(.on-hero) .hdr-branch-label { color: #17120F; }
+.site-header:not(.on-hero) .hdr-branch { border-color: var(--line); background: #F8F4EF; color: #17120F; }
+@media (max-width: 560px) {
+  .site-header .container { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; row-gap: .6rem; column-gap: .6rem; }
+  .brand { order: 1; flex: 1 1 auto; min-width: 0; }
+  .hdr-right { order: 2; flex: 0 0 auto; gap: .5rem; }
+  .nav { order: 3; flex: 1 1 100%; justify-content: flex-start; overflow-x: auto; }
+  .hdr-branch select { max-width: 84px; font-size: .74rem; }
+  .hdr-branch { padding: .32rem .55rem; }
+  .nav-cta span { display: none; } /* icon-only Join a Table button to save space */
+}
 
 /* ===== Contact page branches ===== */
 .ct-branches { margin-top: 1.6rem; }

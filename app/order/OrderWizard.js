@@ -27,6 +27,7 @@ export default function OrderWizard({ categories, items, tables = [], settings }
   const [cat, setCat] = useState(null);
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState({}); // id -> qty
+  const [pin, setPin] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -57,12 +58,13 @@ export default function OrderWizard({ categories, items, tables = [], settings }
   };
 
   const submit = async () => {
+    if (!/^\d{4}$/.test(pin.trim())) return setErr("Enter the 4-digit table PIN.");
     setBusy(true); setErr("");
     try {
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...info, items: cartLines.map(l => ({ menuItemId: l.MenuItemId, quantity: l.qty })) }),
+        body: JSON.stringify({ ...info, pin: pin.trim(), items: cartLines.map(l => ({ menuItemId: l.MenuItemId, quantity: l.qty })) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Something went wrong. Please try again.");
@@ -251,6 +253,14 @@ export default function OrderWizard({ categories, items, tables = [], settings }
             <div className="row"><span>Tax ({taxP}%)</span><span>{fmt(tax)}</span></div>
             <div className="row"><span>Service ({svcP}%)</span><span>{fmt(service)}</span></div>
             <div className="row grand"><span>Grand Total</span><span>{fmt(grand)} EGP</span></div>
+          </div>
+
+          <div className="field" style={{ maxWidth: 220, marginTop: "1.2rem" }}>
+            <label htmlFor="order-pin">Table PIN</label>
+            <input id="order-pin" type="tel" inputMode="numeric" maxLength={4} value={pin}
+              onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              onKeyDown={e => e.key === "Enter" && submit()}
+              placeholder="4-digit PIN" autoComplete="off" />
           </div>
 
           {err && <p className="err" style={{ marginTop: "1rem" }}>{err}</p>}

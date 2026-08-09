@@ -52,7 +52,7 @@ export function Header({ content, onHero = false, branches = [], currentBranch =
         </nav>
         <div className="hdr-right">
           <BranchSwitcher branches={branches} current={currentBranch} />
-          <Link href="/portal" className="btn small nav-cta"><TableIcon /> Join a Table</Link>
+          <Link href="/portal" className="btn small nav-cta"><TableIcon /> <span>Join a Table</span></Link>
         </div>
       </div>
     </header>
