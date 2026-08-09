@@ -93,7 +93,10 @@ export default function OrdersPage() {
   };
   return (
     <AdminShell>
-      <h1>Orders</h1>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "1rem" }}>
+        <h1>Orders</h1>
+        <a href="/admin/orders/new" className="btn small">+ New Order for Customer</a>
+      </div>
 
       {calls.length > 0 && (
         <div className="callbar">

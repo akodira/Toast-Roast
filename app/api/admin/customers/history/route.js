@@ -28,7 +28,7 @@ export async function GET(req) {
     `SELECT o.OrderId, o.OrderNumber, o.TableNumber, o.Status, o.Subtotal, o.TaxAmount, o.ServiceAmount, o.GrandTotal, o.CreatedAt,
        inv.InvoiceId AS GroupInvoiceId
      FROM Orders o
-     LEFT JOIN Tables t ON t.Name = o.TableNumber
+     LEFT JOIN Tables t ON t.Name = o.TableNumber AND t.BranchId = o.BranchId
      LEFT JOIN LATERAL (
        SELECT i.InvoiceId FROM Invoices i
        WHERE i.CustomerId = o.CustomerId AND i.TableId = t.TableId AND i.OccupiedAt <= o.CreatedAt
@@ -53,7 +53,7 @@ export async function GET(req) {
      LEFT JOIN (
        SELECT o.OrderId, o.Status, o.GrandTotal, inv.InvoiceId AS MatchedInvoiceId
        FROM Orders o
-       JOIN Tables ot ON ot.Name = o.TableNumber
+       JOIN Tables ot ON ot.Name = o.TableNumber AND ot.BranchId = o.BranchId
        JOIN LATERAL (
          SELECT i2.InvoiceId FROM Invoices i2
          WHERE i2.CustomerId = o.CustomerId AND i2.TableId = ot.TableId AND i2.OccupiedAt <= o.CreatedAt

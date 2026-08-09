@@ -32,7 +32,7 @@ export async function GET(req) {
       inv.InvoiceId AS GroupInvoiceId, inv.IsPaid AS GroupIsPaid, inv.OccupiedAt AS GroupOccupiedAt
     FROM Orders o
     JOIN Customers c ON c.CustomerId = o.CustomerId
-    JOIN Tables t ON t.Name = o.TableNumber
+    JOIN Tables t ON t.Name = o.TableNumber AND t.BranchId = o.BranchId
     LEFT JOIN LATERAL (
       SELECT i.InvoiceId, i.IsPaid, i.OccupiedAt
       FROM Invoices i
