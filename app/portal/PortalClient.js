@@ -56,6 +56,10 @@ export default function PortalClient() {
   const [tab, setTab] = useState("orders"); // "orders" | "invoice"
   const [pinShow, setPinShow] = useState(null); // { pin, table } — the one-time reveal after claiming
   const [joinPin, setJoinPin] = useState(""); // PIN typed when joining someone else's table
+  const [removeTarget, setRemoveTarget] = useState(null); // { orderId, detailId, itemName }
+  const [removePin, setRemovePin] = useState("");
+  const [removeErr, setRemoveErr] = useState("");
+  const [removeBusy, setRemoveBusy] = useState(false);
   // Mobile-first: after the phone is entered, look the customer up. `custLookup`
   // holds { status: "new" | "known", hint, confirmed, nameLocked }.
   const [custLookup, setCustLookup] = useState(null);
@@ -137,17 +141,20 @@ export default function PortalClient() {
 
   useEffect(() => {
     if (!session) return;
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/public/orders/lookup?phone=${encodeURIComponent(session.phone)}&name=${encodeURIComponent(session.name)}`);
-        const data = await res.json();
-        if (res.ok) setOrders(data.orders || []);
-      } catch { /* transient network error, try again next tick */ }
-    };
     load();
     const t = setInterval(load, 8000);
     return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
+
+  const load = async () => {
+    if (!session) return;
+    try {
+      const res = await fetch(`/api/public/orders/lookup?phone=${encodeURIComponent(session.phone)}&name=${encodeURIComponent(session.name)}`);
+      const data = await res.json();
+      if (res.ok) setOrders(data.orders || []);
+    } catch { /* transient network error, try again next tick */ }
+  };
 
   const findTable = async (phoneOverride) => {
     const lookup = (phoneOverride ?? form.phone).trim();
@@ -210,6 +217,24 @@ export default function PortalClient() {
     setOrders([]);
     setForm({ tableId: "", phone: "", name: "" });
     setErr("");
+  };
+
+  const submitRemoveItem = async () => {
+    if (!removeTarget) return;
+    if (!/^\d{4}$/.test(removePin.trim())) return setRemoveErr("Enter the 4-digit table PIN.");
+    setRemoveBusy(true); setRemoveErr("");
+    try {
+      const res = await fetch(`/api/public/orders/${removeTarget.orderId}/items/${removeTarget.detailId}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ telephone: session.phone, pin: removePin.trim() }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Couldn't remove that item.");
+      setRemoveTarget(null); setRemovePin("");
+      load(); // refresh so the item (and invoice total) drop immediately
+    } catch (e) { setRemoveErr(e.message); }
+    setRemoveBusy(false);
   };
 
   // Mobile-first customer lookup — runs when the phone field loses focus.
@@ -309,6 +334,27 @@ export default function PortalClient() {
     return (
       <>
       {pinShow && <PinReveal data={pinShow} onDone={() => { const s = pinShow.session; setPinShow(null); setSession(s); }} />}
+      {removeTarget && (
+        <div className="pin-overlay" role="dialog" aria-modal="true" aria-labelledby="remove-item-title">
+          <div className="pin-modal">
+            <h3 id="remove-item-title">Remove Item</h3>
+            <p className="pin-modal-sub">Enter your table PIN to remove <strong>{removeTarget.itemName}</strong> from your order.</p>
+            <input
+              className="pin-modal-input"
+              type="tel" inputMode="numeric" maxLength={4} autoFocus
+              value={removePin}
+              onChange={e => setRemovePin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              onKeyDown={e => e.key === "Enter" && submitRemoveItem()}
+              placeholder="••••" autoComplete="off"
+            />
+            {removeErr && <p className="err" style={{ marginTop: ".8rem" }}>{removeErr}</p>}
+            <div className="cta-row" style={{ marginTop: "1.2rem" }}>
+              <button className="btn ghost" onClick={() => { setRemoveTarget(null); setRemovePin(""); setRemoveErr(""); }} disabled={removeBusy}>Cancel</button>
+              <button className="btn" onClick={submitRemoveItem} disabled={removeBusy}>{removeBusy ? "Removing…" : "Confirm"}</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="card" style={{ maxWidth: 440 }}>
         {branches.length > 1 && (
           <div className="branch-banner">
@@ -481,7 +527,19 @@ export default function PortalClient() {
                 </div>
               )}
               <ul style={{ margin: ".6rem 0", paddingLeft: "1.1rem", fontSize: ".9rem" }}>
-                {o.items.map(i => <li key={i.OrderDetailId}>{i.Quantity}× {i.ItemName} @ {fmt(i.UnitPrice)} — {fmt(i.LineTotal)}{i.Sides ? <span className="cust-item-note"> + {i.Sides}</span> : null}{i.Note ? <span className="cust-item-note"> · {i.Note}</span> : null}</li>)}
+                {o.items.map(i => (
+                  <li key={i.OrderDetailId}>
+                    {i.Quantity}× {i.ItemName} @ {fmt(i.UnitPrice)} — {fmt(i.LineTotal)}
+                    {i.Sides ? <span className="cust-item-note"> + {i.Sides}</span> : null}
+                    {i.Note ? <span className="cust-item-note"> · {i.Note}</span> : null}
+                    {o.Status === "Received" && (
+                      <button type="button" className="item-remove-link"
+                        onClick={() => { setRemoveTarget({ orderId: o.OrderId, detailId: i.OrderDetailId, itemName: i.ItemName }); setRemovePin(""); setRemoveErr(""); }}>
+                        Remove
+                      </button>
+                    )}
+                  </li>
+                ))}
               </ul>
               <p style={{ fontWeight: 600 }}>Subtotal: {fmt(o.Subtotal)}</p>
               <p style={{ fontSize: ".78rem", opacity: .65, marginBottom: ".6rem" }}>Tax &amp; service are applied once on the combined Total Invoice tab, not per order.</p>

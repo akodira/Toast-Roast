@@ -28,6 +28,7 @@ export default function OrderWizard({ categories, items, tables = [], settings }
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState({}); // id -> qty
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -53,7 +54,7 @@ export default function OrderWizard({ categories, items, tables = [], settings }
   const next = () => {
     setErr("");
     if (step === 1) { const e = validateInfo(); if (e) return setErr(e); }
-    if (step === 4 && cartLines.length === 0) return setErr("Your cart is empty — add at least one item.");
+    if (step === 3 && cartLines.length === 0) return setErr("Your cart is empty — add at least one item.");
     setStep(s => s + 1);
   };
 
@@ -69,10 +70,20 @@ export default function OrderWizard({ categories, items, tables = [], settings }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Something went wrong. Please try again.");
       router.push(`/order/confirm/${data.orderNumber}`);
-    } catch (e) { setErr(e.message); setBusy(false); }
+    } catch (e) { setErr(e.message); setBusy(false); setShowPin(false); }
   };
 
-  const stepNames = ["Your Details", "Categories", "Choose Items", "Cart", "Invoice"];
+  const stepNames = ["Your Details", "Menu", "Cart", "Invoice"];
+
+  const term = search.trim().toLowerCase();
+  // Searching looks across every category, not just the selected one —
+  // the point is to find a dish fast without having to know its category.
+  const searching = term.length > 0;
+  const shownItems = items.filter(i =>
+    i.IsAvailable && (searching
+      ? i.Name.toLowerCase().includes(term) || (i.Description || "").toLowerCase().includes(term)
+      : i.CategoryId === cat)
+  );
 
   if (!qp.get("table") || !qp.get("name") || !qp.get("phone")) return null; // redirecting to /portal
 
@@ -94,66 +105,41 @@ export default function OrderWizard({ categories, items, tables = [], settings }
         </div>
       )}
 
+      {/* Menu step — search box, category picker and item grid all live here
+          together (never unmounted while typing), so the search input never
+          loses focus mid-word. Picking a category just narrows shownItems;
+          it never changes `step`. */}
       {step === 2 && (
         <>
           <p style={{ marginBottom: "1rem" }}>Pick a category, or search for a dish — you can switch anytime.</p>
           <input
             className="search-box"
             value={search}
-            onChange={e => { setSearch(e.target.value); if (e.target.value.trim()) setStep(3); }}
+            onChange={e => setSearch(e.target.value)}
             placeholder="Search the menu…"
             aria-label="Search menu items"
             style={{ marginBottom: "1.2rem" }}
           />
-          <div className="field" style={{ maxWidth: 360 }}>
-            <label htmlFor="cat-select">Category</label>
-            <select id="cat-select" value={cat || ""} onChange={e => { setCat(+e.target.value); setStep(3); }}>
-              <option value="">Select a category…</option>
-              {categories.map(c => <option key={c.CategoryId} value={c.CategoryId}>{c.Name}</option>)}
-            </select>
-          </div>
-          <button className="btn ghost" onClick={() => setStep(1)}>Back</button>
-        </>
-      )}
 
-      {step === 3 && (() => {
-        const term = search.trim().toLowerCase();
-        // Searching looks across every category, not just the selected one —
-        // the point is to find a dish fast without having to know its category.
-        const searching = term.length > 0;
-        const shown = items.filter(i =>
-          i.IsAvailable && (searching
-            ? i.Name.toLowerCase().includes(term) || (i.Description || "").toLowerCase().includes(term)
-            : i.CategoryId === cat)
-        );
+          {!searching && (
+            <div className="field" style={{ maxWidth: 360 }}>
+              <label htmlFor="cat-select">Category</label>
+              <select id="cat-select" value={cat || ""} onChange={e => setCat(+e.target.value)}>
+                <option value="">Select a category…</option>
+                {categories.map(c => <option key={c.CategoryId} value={c.CategoryId}>{c.Name}</option>)}
+              </select>
+            </div>
+          )}
 
-        return (
-          <>
-            <input
-              className="search-box"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search the menu…"
-              aria-label="Search menu items"
-            />
+          {searching && (
+            <p style={{ fontSize: ".85rem", color: "var(--muted)", marginBottom: "1rem" }}>
+              {shownItems.length === 0 ? "No items match — try a different word." : `${shownItems.length} item${shownItems.length === 1 ? "" : "s"} found across all categories.`}
+            </p>
+          )}
 
-            {!searching && (
-              <div className="field" style={{ maxWidth: 360 }}>
-                <label htmlFor="cat-select-3">Category</label>
-                <select id="cat-select-3" value={cat || ""} onChange={e => setCat(+e.target.value)}>
-                  {categories.map(c => <option key={c.CategoryId} value={c.CategoryId}>{c.Name}</option>)}
-                </select>
-              </div>
-            )}
-
-            {searching && (
-              <p style={{ fontSize: ".85rem", color: "var(--muted)", marginBottom: "1rem" }}>
-                {shown.length === 0 ? "No items match — try a different word." : `${shown.length} item${shown.length === 1 ? "" : "s"} found across all categories.`}
-              </p>
-            )}
-
+          {(searching || cat) && (
             <div className="menu-grid">
-              {shown.map(i => (
+              {shownItems.map(i => (
                 <div className="menu-line" key={i.MenuItemId}>
                   <span className="nm">{i.Name}{i.Description && <span className="desc">{i.Description}</span>}</span>
                   <span className="dots" />
@@ -166,17 +152,17 @@ export default function OrderWizard({ categories, items, tables = [], settings }
                 </div>
               ))}
             </div>
+          )}
 
-            <p style={{ margin: "1.2rem 0", fontWeight: 600 }}>Running subtotal: {fmt(subtotal)} {settings.currency}</p>
-            <div className="cta-row" style={{ display: "flex", gap: "1rem" }}>
-              <button className="btn ghost" onClick={() => setStep(2)}>Back to Categories</button>
-              <button className="btn" onClick={() => setStep(4)}>View Cart ({cartLines.reduce((s, l) => s + l.qty, 0)})</button>
-            </div>
-          </>
-        );
-      })()}
+          <p style={{ margin: "1.2rem 0", fontWeight: 600 }}>Running subtotal: {fmt(subtotal)} {settings.currency}</p>
+          <div className="cta-row" style={{ display: "flex", gap: "1rem" }}>
+            <button className="btn ghost" onClick={() => setStep(1)}>Back</button>
+            <button className="btn" onClick={() => setStep(3)}>View Cart ({cartLines.reduce((s, l) => s + l.qty, 0)})</button>
+          </div>
+        </>
+      )}
 
-      {step === 4 && (
+      {step === 3 && (
         <div className="card">
           <h3 style={{ marginBottom: "1.2rem" }}>Shopping Cart</h3>
           {cartLines.length === 0 ? <p style={{ color: "var(--muted)" }}>Your cart is empty.</p> : (
@@ -211,13 +197,13 @@ export default function OrderWizard({ categories, items, tables = [], settings }
             </>
           )}
           <div className="cta-row" style={{ marginTop: "1.4rem" }}>
-            <button className="btn ghost" onClick={() => setStep(3)}>Continue Shopping</button>
+            <button className="btn ghost" onClick={() => setStep(2)}>Continue Shopping</button>
             <button className="btn" onClick={next} disabled={cartLines.length === 0}>Review Invoice</button>
           </div>
         </div>
       )}
 
-      {step === 5 && (
+      {step === 4 && (
         <div className="card">
           <h3 style={{ marginBottom: "1.2rem" }}>Invoice Preview</h3>
 
@@ -255,19 +241,33 @@ export default function OrderWizard({ categories, items, tables = [], settings }
             <div className="row grand"><span>Grand Total</span><span>{fmt(grand)} EGP</span></div>
           </div>
 
-          <div className="field" style={{ maxWidth: 220, marginTop: "1.2rem" }}>
-            <label htmlFor="order-pin">Table PIN</label>
-            <input id="order-pin" type="tel" inputMode="numeric" maxLength={4} value={pin}
-              onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-              onKeyDown={e => e.key === "Enter" && submit()}
-              placeholder="4-digit PIN" autoComplete="off" />
-          </div>
-
           {err && <p className="err" style={{ marginTop: "1rem" }}>{err}</p>}
 
           <div className="cta-row" style={{ marginTop: "1.4rem" }}>
-            <button className="btn ghost" onClick={() => setStep(4)}>Back to Cart</button>
-            <button className="btn" onClick={submit} disabled={busy}>{busy ? "Submitting…" : "Submit Order"}</button>
+            <button className="btn ghost" onClick={() => setStep(3)}>Back to Cart</button>
+            <button className="btn" onClick={() => { setErr(""); setShowPin(true); }}>Submit Order</button>
+          </div>
+        </div>
+      )}
+
+      {showPin && (
+        <div className="pin-overlay" role="dialog" aria-modal="true" aria-labelledby="order-pin-title">
+          <div className="pin-modal">
+            <h3 id="order-pin-title">Enter Table PIN</h3>
+            <p className="pin-modal-sub">Enter the 4-digit PIN for table {info.tableNumber} to confirm this order.</p>
+            <input
+              className="pin-modal-input"
+              type="tel" inputMode="numeric" maxLength={4} autoFocus
+              value={pin}
+              onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              onKeyDown={e => e.key === "Enter" && submit()}
+              placeholder="••••" autoComplete="off"
+            />
+            {err && <p className="err" style={{ marginTop: ".8rem" }}>{err}</p>}
+            <div className="cta-row" style={{ marginTop: "1.2rem" }}>
+              <button className="btn ghost" onClick={() => { setShowPin(false); setPin(""); setErr(""); }} disabled={busy}>Cancel</button>
+              <button className="btn" onClick={submit} disabled={busy}>{busy ? "Submitting…" : "Confirm"}</button>
+            </div>
           </div>
         </div>
       )}
