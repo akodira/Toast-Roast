@@ -2,25 +2,32 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { getDb, logActivity, withTransaction } from "@/lib/db";
 import { phoneKey, PHONE_KEY_SQL } from "@/lib/phone";
+import { generatePin, hashPin } from "@/lib/pin";
 import { requireSection } from "@/lib/auth";
 
 const round = (n) => Math.round(n * 100) / 100;
 
-// Staff-side order creation — same order-building logic as the public
-// /api/orders POST, but for a table staff is standing next to: no table PIN
-// required (the staff member is already authenticated via their admin
-// session, which is the real security boundary here), and the table must
-// already be occupied (registered by a customer) so the order has somewhere
-// to attach. This creates a brand-new order, exactly like the customer
-// placing it themselves would — it never edits an existing order's lines,
-// so the immutable-ticket / invoice-math assumption elsewhere is untouched.
+// Staff-side order creation. Its own permission section ("staff_orders") —
+// separate from the general "orders" section — so it can be granted to
+// specific staff individually rather than following the Orders default.
+//
+// No table PIN is required: the staff member's own admin session is the
+// security boundary here, same as any other back-office action.
+//
+// Works for a table that's ALREADY registered (attaches to the existing
+// customer), or one that ISN'T (registers it on the spot, exactly like a
+// customer claiming it themselves at /portal — same PIN generation, so the
+// table still has a working PIN for the guest's own future self-service
+// orders/joins). Either way this creates a brand-new order; it never edits
+// an existing order's lines, so the immutable-ticket / invoice-math
+// assumption elsewhere is untouched.
 export async function POST(req) {
-  const session = await requireSection("orders");
+  const session = await requireSection("staff_orders");
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => null);
   if (!body) return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
-  const { tableId, items } = body;
+  const { tableId, items, name, phone } = body;
   if (!tableId) return NextResponse.json({ error: "Please select a table." }, { status: 400 });
   if (!Array.isArray(items) || items.length === 0)
     return NextResponse.json({ error: "Add at least one item." }, { status: 400 });
@@ -28,7 +35,28 @@ export async function POST(req) {
   const db = await getDb();
   const table = await db.prepare("SELECT * FROM Tables WHERE TableId=$1 AND IsActive=true").get(tableId);
   if (!table) return NextResponse.json({ error: "Table not found." }, { status: 404 });
-  if (!table.OccupiedBy) return NextResponse.json({ error: "This table isn't registered to a customer yet — register it from /portal or Tables first." }, { status: 400 });
+
+  let occupiedBy = table.OccupiedBy, occupiedName = table.OccupiedName, occupiedAt = table.OccupiedAt;
+  let newPin = null;
+
+  if (!occupiedBy) {
+    // Table is free — register it now, same as a customer claiming it.
+    if (!name?.trim() || !phone?.trim())
+      return NextResponse.json({ error: "This table isn't registered yet — enter the customer's name and phone to register it." }, { status: 400 });
+    if (!/^[\d+\-\s()]{7,}$/.test(phone))
+      return NextResponse.json({ error: "Please enter a valid phone number." }, { status: 400 });
+
+    newPin = generatePin();
+    const pinHash = await hashPin(newPin);
+    const r = await db.prepare(`UPDATE Tables
+        SET OccupiedBy=$1, OccupiedName=$2, OccupiedAt=NOW(), PinHash=$3, PinAttempts=0, PinLockedUntil=NULL
+      WHERE TableId=$4 AND IsActive=true AND OccupiedBy IS NULL`)
+      .run(phone.trim(), name.trim(), pinHash, tableId);
+    if (!r.changes) return NextResponse.json({ error: "That table was just taken — please pick it again." }, { status: 409 });
+
+    occupiedBy = phone.trim(); occupiedName = name.trim();
+    occupiedAt = (await db.prepare("SELECT OccupiedAt FROM Tables WHERE TableId=$1").get(tableId)).OccupiedAt;
+  }
 
   const settingsRows = await db.prepare("SELECT * FROM Settings").all();
   const settings = Object.fromEntries(settingsRows.map(s => [s.SettingKey, s.SettingValue]));
@@ -51,17 +79,14 @@ export async function POST(req) {
   const orderNumber = "TR-" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 90 + 10);
 
   await withTransaction(async (tdb) => {
-    // Same find-or-create-by-phone-key identity rule the public flow uses,
-    // so a staff-entered order lands on the exact same Customer row the
-    // registered guest's own orders do.
     const existing = await tdb.prepare(`SELECT CustomerId, Name FROM Customers WHERE ${PHONE_KEY_SQL("Telephone")} = $1 ORDER BY CustomerId DESC LIMIT 1`)
-      .get(phoneKey(table.OccupiedBy));
+      .get(phoneKey(occupiedBy));
     let customerId;
     if (existing) {
       customerId = existing.CustomerId;
     } else {
       customerId = (await tdb.prepare("INSERT INTO Customers (Name,Telephone) VALUES ($1,$2) RETURNING CustomerId AS id")
-        .run(table.OccupiedName || "Guest", table.OccupiedBy)).lastInsertRowid;
+        .run(occupiedName || "Guest", occupiedBy)).lastInsertRowid;
     }
     const ord = await tdb.prepare(`INSERT INTO Orders (OrderNumber,CustomerId,TableNumber,Subtotal,TaxPercent,TaxAmount,ServicePercent,ServiceAmount,GrandTotal,Status,ReceivedAt,BranchId)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'Received',NOW(),$10) RETURNING OrderId AS id`)
@@ -71,10 +96,10 @@ export async function POST(req) {
         .run(ord.lastInsertRowid, l.id, l.name, l.price, l.qty, l.total);
     }
     await tdb.prepare(`INSERT INTO Invoices (TableId,CustomerId,OccupiedAt,BranchId) VALUES ($1,$2,$3,$4)
-      ON CONFLICT (TableId,CustomerId,OccupiedAt) DO NOTHING`).run(table.TableId, customerId, table.OccupiedAt, table.BranchId ?? null);
+      ON CONFLICT (TableId,CustomerId,OccupiedAt) DO NOTHING`).run(table.TableId, customerId, occupiedAt, table.BranchId ?? null);
     return ord.lastInsertRowid;
   });
 
-  await logActivity(Number(session.sub), "ORDER_CREATE_STAFF", `${orderNumber} for table ${table.Name} (staff-entered, no PIN)`);
-  return NextResponse.json({ ok: true, orderNumber });
+  await logActivity(Number(session.sub), "ORDER_CREATE_STAFF", `${orderNumber} for table ${table.Name} (staff-entered, no PIN)${newPin ? " — table newly registered" : ""}`);
+  return NextResponse.json({ ok: true, orderNumber, pin: newPin });
 }

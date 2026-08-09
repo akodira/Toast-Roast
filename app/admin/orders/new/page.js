@@ -1,14 +1,14 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import AdminShell from "../../AdminShell";
 
 const fmt = (n) => n.toFixed(2);
 
 export default function NewStaffOrderPage() {
-  const router = useRouter();
   const [tables, setTables] = useState([]);
   const [tableId, setTableId] = useState("");
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [settings, setSettings] = useState({ currency: "EGP" });
@@ -17,23 +17,24 @@ export default function NewStaffOrderPage() {
   const [cart, setCart] = useState({});
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null); // { orderNumber, pin } after a successful submit
 
-  useEffect(() => {
-    (async () => {
-      const [tRes, bRes] = await Promise.all([
-        fetch("/api/admin/tables").then(r => r.json()),
-        fetch("/api/admin/current-branch").then(r => r.json()),
-      ]);
-      setTables((tRes.tables || []).filter(t => t.OccupiedBy));
-      const branchId = bRes.current || bRes.branches?.[0]?.BranchId;
-      if (branchId) {
-        const m = await fetch(`/api/public/menu?branch=${branchId}`).then(r => r.json());
-        setCategories(m.categories || []);
-        setItems(m.items || []);
-        setSettings(m.settings || { currency: "EGP" });
-      }
-    })();
-  }, []);
+  useEffect(() => { loadTables(); }, []);
+
+  const loadTables = async () => {
+    const [tRes, bRes] = await Promise.all([
+      fetch("/api/admin/tables").then(r => r.json()),
+      fetch("/api/admin/current-branch").then(r => r.json()),
+    ]);
+    setTables(tRes.tables || []);
+    const branchId = bRes.current || bRes.branches?.[0]?.BranchId;
+    if (branchId) {
+      const m = await fetch(`/api/public/menu?branch=${branchId}`).then(r => r.json());
+      setCategories(m.categories || []);
+      setItems(m.items || []);
+      setSettings(m.settings || { currency: "EGP" });
+    }
+  };
 
   const itemById = useMemo(() => Object.fromEntries(items.map(i => [i.MenuItemId, i])), [items]);
   const cartLines = Object.entries(cart).filter(([, q]) => q > 0).map(([id, q]) => {
@@ -52,40 +53,90 @@ export default function NewStaffOrderPage() {
   );
 
   const table = tables.find(t => String(t.TableId) === String(tableId));
+  const needsRegistration = table && !table.OccupiedBy;
+
+  const reset = () => {
+    setTableId(""); setGuestName(""); setGuestPhone(""); setCart({}); setSearch(""); setCat(null); setDone(null);
+    loadTables();
+  };
 
   const submit = async () => {
     setErr("");
     if (!tableId) return setErr("Please select a table.");
+    if (needsRegistration && (!guestName.trim() || !guestPhone.trim())) return setErr("This table isn't registered — enter the customer's name and phone.");
     if (cartLines.length === 0) return setErr("Add at least one item.");
     setBusy(true);
     try {
       const res = await fetch("/api/admin/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tableId, items: cartLines.map(l => ({ menuItemId: l.MenuItemId, quantity: l.qty })) }),
+        body: JSON.stringify({
+          tableId,
+          name: needsRegistration ? guestName.trim() : undefined,
+          phone: needsRegistration ? guestPhone.trim() : undefined,
+          items: cartLines.map(l => ({ menuItemId: l.MenuItemId, quantity: l.qty })),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Something went wrong.");
-      router.push("/admin/orders");
-    } catch (e) { setErr(e.message); setBusy(false); }
+      setDone({ orderNumber: data.orderNumber, pin: data.pin });
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
   };
+
+  if (done) {
+    return (
+      <AdminShell>
+        <h1>New Order for Customer</h1>
+        <div className="card" style={{ maxWidth: 480 }}>
+          <p className="ok-msg" style={{ marginBottom: "1rem" }}>Order <strong>{done.orderNumber}</strong> submitted.</p>
+          {done.pin && (
+            <p style={{ marginBottom: "1rem" }}>
+              This table was just registered — its PIN is <strong style={{ fontSize: "1.3rem", letterSpacing: ".15rem" }}>{done.pin}</strong>.
+              Give this to the guest — they'll need it to order again themselves or join from another phone.
+            </p>
+          )}
+          <button className="btn" onClick={reset}>Place Another Order</button>
+        </div>
+      </AdminShell>
+    );
+  }
 
   return (
     <AdminShell>
       <h1>New Order for Customer</h1>
       <p style={{ color: "var(--muted)", marginBottom: "1.2rem" }}>
-        For a table that's already registered — no table PIN needed, since you're signed in as staff.
+        For any table — registered or not. No table PIN needed, since you're signed in as staff.
       </p>
       {err && <p className="err" role="alert">{err}</p>}
 
-      <div className="field" style={{ maxWidth: 380, marginBottom: "1.4rem" }}>
+      <div className="field" style={{ maxWidth: 380, marginBottom: "1rem" }}>
         <label htmlFor="staff-table">Table</label>
         <select id="staff-table" value={tableId} onChange={e => setTableId(e.target.value)}>
-          <option value="">Select an occupied table…</option>
-          {tables.map(t => <option key={t.TableId} value={t.TableId}>Table {t.Name} — {t.OccupiedName || "Guest"}</option>)}
+          <option value="">Select a table…</option>
+          {tables.map(t => (
+            <option key={t.TableId} value={t.TableId}>
+              Table {t.Name}{t.OccupiedBy ? ` — ${t.OccupiedName || "Guest"}` : " — free (not registered)"}
+            </option>
+          ))}
         </select>
-        {tables.length === 0 && <p style={{ fontSize: ".82rem", color: "var(--muted)", marginTop: ".4rem" }}>No occupied tables right now — a table has to be registered (via /portal or Tables) before staff can add an order to it.</p>}
       </div>
+
+      {needsRegistration && (
+        <div className="card" style={{ maxWidth: 420, marginBottom: "1.2rem" }}>
+          <p style={{ fontSize: ".85rem", color: "var(--muted)", marginBottom: ".8rem" }}>
+            Table {table.Name} isn't registered yet — enter the customer's details to register it and start their order.
+          </p>
+          <div className="field">
+            <label htmlFor="guest-name">Customer Name</label>
+            <input id="guest-name" value={guestName} onChange={e => setGuestName(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="guest-phone">Phone</label>
+            <input id="guest-phone" type="tel" value={guestPhone} onChange={e => setGuestPhone(e.target.value)} />
+          </div>
+        </div>
+      )}
 
       {table && (
         <>

@@ -10,6 +10,7 @@ import { usePathname, useRouter } from "next/navigation";
 const ALL_LINKS = [
   ["/admin", "Dashboard", "dashboard"],
   ["/admin/orders", "Orders", "orders"],
+  ["/admin/orders/new", "Staff Order Entry", "staff_orders"],
   ["/admin/customers", "Customers", "customers"],
   ["/admin/branches", "Branches", "branches"],
   ["/admin/invoices", "Invoices", "invoices"],

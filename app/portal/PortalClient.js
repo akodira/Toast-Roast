@@ -532,7 +532,7 @@ export default function PortalClient() {
                     {i.Quantity}× {i.ItemName} @ {fmt(i.UnitPrice)} — {fmt(i.LineTotal)}
                     {i.Sides ? <span className="cust-item-note"> + {i.Sides}</span> : null}
                     {i.Note ? <span className="cust-item-note"> · {i.Note}</span> : null}
-                    {o.Status === "Received" && (
+                    {o.Status !== "Cancelled" && (
                       <button type="button" className="item-remove-link"
                         onClick={() => { setRemoveTarget({ orderId: o.OrderId, detailId: i.OrderDetailId, itemName: i.ItemName }); setRemovePin(""); setRemoveErr(""); }}>
                         Remove
